@@ -109,8 +109,8 @@ async function setup() {
   page(`<div class="page"><h1>Tasks</h1>${S.index.tasks.map(t => `<button class="row" data-task="${esc(t.id)}"><div><b>${esc(t.name)}</b><span>${esc(t.schedule || '')}</span></div><em class="${t.enabled ? 'up' : ''}">${t.enabled ? 'On' : 'Paused'}</em></button>`).join('')}
     <p class="help">The list updates itself each time a task reports. To pause or resume one, ask Claude.</p>
     <h2>Notifications</h2>
-    ${!can ? '<p>Add Briefs to your Home Screen and open it from there to turn these on.</p>' : linked ? '<p>On for this iPhone.</p><button class="btn alt" data-act="notify">Copy link code again</button>' : '<p>Get an alert when a report is ready. Tapping it opens the report here.</p><button class="btn" data-act="notify">Turn on and copy link code</button>'}
-    ${S.msg ? `<p class="help">${esc(S.msg)}</p>` : ''}
+    ${!can ? '<p>Add Briefs to your Home Screen and open it from there to turn these on.</p>' : S.link ? `<p><b>Last step:</b> tap Copy, then paste this link code to Claude.</p><div class="copy" id="link"><pre>${esc(S.link.slice(0, 30))}…</pre><button type="button" data-act="copylink">Copy</button></div>` : linked ? '<p>Allowed on this iPhone. If alerts are not arriving, send Claude a new link code.</p><button class="btn alt" data-act="notify">Show link code</button>' : '<p>Get an alert when a report is ready. Tapping it opens the report here.</p><button class="btn" data-act="notify">Turn on notifications</button>'}
+    ${S.msg ? `<p class="help" role="status">${esc(S.msg)}</p>` : ''}
     <h2>App</h2><p>Last synced ${stamp(S.index.updated)}</p><button class="btn alt" data-act="refresh">Sync now</button><button class="btn alt" data-act="lock">Forget code on this phone</button></div>`);
 }
 function lock(err) {
@@ -140,8 +140,8 @@ async function notify() {
     const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64(S.index.vapid) });
     S.link = 'briefs-link:' + await seal(S.key, sub.toJSON());
     LS.set('linked', sub.endpoint);
-    try { await navigator.clipboard.writeText(S.link); S.msg = 'Link code copied. Paste it to Claude to finish.'; await setup(); }
-    catch { await setup(); app.querySelector('.page').insertAdjacentHTML('beforeend', `<h2>Link code</h2><div class="copy"><pre>${esc(S.link)}</pre><button type="button" data-copy>Copy</button></div>`); }
+    S.msg = '';
+    await setup(); $('#link')?.scrollIntoView({ block: 'center' });
   } catch (e) { S.msg = 'Could not turn on notifications: ' + e.message; setup(); }
 }
 
@@ -163,6 +163,8 @@ document.addEventListener('click', async e => {
   else if (d.tab) { S.tab = +d.tab; draw(); }
   else if ('copy' in d) { try { await navigator.clipboard.writeText(b.previousElementSibling.textContent); b.textContent = 'Copied'; } catch { b.textContent = 'Hold to copy'; } }
   else if (d.act === 'notify') notify();
+  // iOS only allows a copy straight from a tap, so nothing is awaited before this.
+  else if (d.act === 'copylink') navigator.clipboard.writeText(S.link).then(() => { b.textContent = 'Copied'; }, () => { b.previousElementSibling.textContent = S.link; b.textContent = 'Hold to copy'; });
   else if (d.act === 'refresh') { b.disabled = true; try { await refresh(); } catch {} draw(); }
   else if (d.act === 'lock') { LS.del('code'); await caches.delete(DATA); location.reload(); }
 });
