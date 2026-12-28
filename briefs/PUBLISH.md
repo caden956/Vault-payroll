@@ -25,7 +25,7 @@ This repository is public, so never commit a report, the access code or a link c
 
 What the app picks up from the first tab:
 
-- `## Bias` with a table `Contract | Direction | Conviction | Score` becomes the coloured header. A line
+- `## Bias` with a table `Contract | Direction | Conviction | Score` becomes the header, one equal tile per contract. A line
   `**Bias:** ES Long Mild (+3, was +1) · NQ Neutral (0, was −1)` works too.
 - `**Trigger:** …` moves into the header. Each `## Heading` becomes a section that folds.
 - A fenced code block gets a Copy button.
@@ -34,7 +34,7 @@ The app draws these itself, from the report's own numbers. Copy each report exac
 don't add charts. The original wording stays under "Details", "more" and "Full text".
 
 - Tables, by their headings: `Driver | ES | NQ | Evidence`, `Level | ES | NQ`, `Market | Level | Move`,
-  `Time | Release | Consensus vs prior`, `Holding | Value (US$) | Share | Target | P&L`, `Conviction | Calls | Right | Wrong | Flat | Hit rate`,
+  `Time | Release | Consensus vs prior | Hot → ES | Hot → NQ | Soft → ES | Soft → NQ`, `Holding | Value (US$) | Share | Target | P&L`, `Conviction | Calls | Right | Wrong | Flat | Hit rate`,
   `Date | ES … | NQ …`. Any other table with %, bp, pp or × columns becomes bars.
 - Gamma levels (`7000 Call Wall`, one per line in a code block) become a price ladder.
 - Lines such as `MU +3.5%, INTC +2.7%, CAT +2.6%` or `76 advancers vs 420 decliners` become bars.

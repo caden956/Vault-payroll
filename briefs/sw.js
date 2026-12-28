@@ -1,4 +1,4 @@
-const SHELL = 'briefs-shell-v3';
+const SHELL = 'briefs-shell-v4';
 const FILES = ['./', 'style.css', 'app.js', 'render.js', 'visuals.js', 'crypto.js', 'manifest.webmanifest', 'icon-180.png'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));

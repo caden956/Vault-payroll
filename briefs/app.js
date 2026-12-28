@@ -47,20 +47,22 @@ const nyDay = d => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/
 const fmt = (d, o) => new Date(d).toLocaleString('en-GB', o);
 const stamp = d => `${fmt(d, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/New_York' })}, ${fmt(d, { hour: '2-digit', minute: '2-digit', timeZone: 'America/New_York' })} ET / ${fmt(d, { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Singapore' })} SGT`;
 const tone = b => /long/i.test(b?.dir) ? 'long' : /short/i.test(b?.dir) ? 'short' : '';
-const call = b => b.conv ? `${b.dir} ${b.conv}` : b.dir;
 const signed = n => n > 0 ? '+' + n : n < 0 ? '−' + -n : '0';
 const taskOf = id => S.index.tasks.find(t => t.id === id);
 
 /* Views */
-function gauge(n, was) {
+function gauge(r) {
+  const n = r.score, moved = r.was != null && r.was !== n;
   let s = '';
-  for (let i = -7; i <= 7; i++) s += `<i${i === was && was !== n ? ' data-was' : ''}${(n > 0 && i > 0 && i <= n) || (n < 0 && i < 0 && i >= n) || (!n && !i) ? ' class="on"' : ''}></i>`;
-  return `<div class="gauge" role="img" aria-label="ES score ${signed(n)} on a scale of −7 to +7">${s}</div><div class="ends"><span>Short</span><span>Score ${signed(n)} of 7${was != null && was !== n ? `, was ${signed(was)}` : ''}</span><span>Long</span></div>`;
+  for (let i = -7; i <= 7; i++) s += `<i${moved && i === r.was ? ' data-was' : ''}${(n > 0 && i > 0 && i <= n) || (n < 0 && i < 0 && i >= n) || (!n && !i) ? ' class="on"' : ''}></i>`;
+  return `<div class="gauge" role="img" aria-label="${esc(r.name)} score ${signed(n)} on a scale of −7 to +7">${s}</div><div class="ends"><span>Short</span>${moved ? `<span>was ${signed(r.was)}</span>` : ''}<span>Long</span></div>`;
 }
+// ES and NQ get the same tile, each in the colour of its own bias.
+const tile = r => `<div class="tile" data-tone="${tone(r)}"><p><b>${esc(r.name)}</b>${r.score == null ? '' : `<span>${signed(r.score)} of 7</span>`}</p><strong>${esc(r.dir)}</strong><em>${esc(r.conv)}</em>${r.score == null ? '' : gauge(r)}</div>`;
 function hero(it, b, main) {
   if (b) {
-    const [es, ...rest] = b, trig = trigger(main);
-    return `<p class="when">${stamp(it.at)}</p><div class="lead"><div class="big"><small>${esc(es.name)}</small>${esc(call(es))}</div>${rest.map(r => `<div class="nq"><small>${esc(r.name)}${r.score == null ? '' : ' ' + signed(r.score)}${r.was != null && r.was !== r.score ? `, was ${signed(r.was)}` : ''}</small>${esc(call(r))}</div>`).join('')}</div>${es.score == null ? '' : gauge(es.score, es.was)}${trig ? `<p class="trig"><b>Trigger</b>${inline(trig)}</p>` : ''}`;
+    const trig = trigger(main);
+    return `<p class="when">${stamp(it.at)}</p><div class="duo">${b.map(tile).join('')}</div>${trig ? `<p class="trig"><b>Trigger</b>${inline(trig)}</p>` : ''}`;
   }
   return `<p class="when">${stamp(it.at)}</p><h1 class="head">${inline(it.headline || it.title)}</h1>`;
 }
@@ -100,7 +102,7 @@ async function read() {
     ${old ? `<button class="note" data-task="${esc(S.task)}"><span>You're reading an older report</span><span>Latest</span></button>` : ''}
     ${offline()}
     ${it.tabs.length > 1 ? `<div class="tools"><div class="seg">${it.tabs.map((x, i) => `<button data-tab="${i}" aria-pressed="${i === S.tab}">${esc(x.name)}</button>`).join('')}</div>${mode()}</div>` : ''}
-    <div class="body">${body(it, b)}</div>${it.tabs.length > 1 ? '' : `<div class="tools">${mode()}</div>`}`, tone(b?.[0]));
+    <div class="body">${body(it, b)}</div>${it.tabs.length > 1 ? '' : `<div class="tools">${mode()}</div>`}`);
 }
 function history() {
   const days = {};
@@ -119,13 +121,13 @@ async function setup() {
     <h2>App</h2><p>Last synced ${stamp(S.index.updated)}</p><button class="btn alt" data-act="refresh">Sync now</button><button class="btn alt" data-act="lock">Forget code on this phone</button></div>`);
 }
 function lock(err) {
-  bar.hidden = true; delete document.documentElement.dataset.tone;
+  bar.hidden = true;
   app.innerHTML = `<form class="lock"><img src="icon-180.png" alt=""><h1>Briefs</h1><p>Paste the access code Claude gave you. You only do this once.</p><input id="code" aria-label="Access code" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXXX-XXXXX-…"><button class="btn">Open</button>${err ? `<p class="err" role="alert">${esc(err)}</p>` : ''}</form>`;
 }
 const tint = () => { const c = getComputedStyle(document.documentElement).getPropertyValue('--field').trim(); document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.content = c; }); };
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', tint);
-function page(html, t = '') {
-  bar.hidden = false; document.documentElement.dataset.tone = t; app.innerHTML = html;
+function page(html) {
+  bar.hidden = false; app.innerHTML = html;
   bar.querySelectorAll('button').forEach(b => b.toggleAttribute('aria-current', b.dataset.view === S.view));
   tint();
   const on = $('.chips [aria-pressed=true]'); if (on) on.parentNode.scrollLeft = on.offsetLeft - 18;

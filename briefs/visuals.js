@@ -54,7 +54,7 @@ function bars(rows, { signed = true, ref } = {}) {
 }
 
 /* Moves written in a sentence: "MU +3.5%", "S&P 6,893.46 (−1.30%)", "10Y 4.84% (−2 bp)" */
-const NAME = "([A-Za-z0-9&][\\w&.'’/ -]{0,34}?)", MOVE = '([+−-]\\d[\\d,.]*)\\s?(%|bp|pp)(?![\\w])';
+const NAME = "([A-Za-z0-9&][\\w&.'’/ −-]{0,34}?)", MOVE = '([+−-]\\d[\\d,.]*)\\s?(%|bp|pp)(?![\\w])';
 const A = new RegExp(`^(?:and )?${NAME}\\s+[~]?${MOVE}(?:\\s+to\\s+[+−-][\\d.]+\\s?(?:%|bp|pp))?\\s*(?:\\([^()]*\\))?\\.?$`);
 const B = new RegExp(`^(?:and )?${NAME}\\s+[~]?\\$?[+−-]?\\d[\\d,.]*(?:%|\\s?pts)?\\s*\\(([^()]*)\\)\\.?$`);
 const NOTNAME = /\b(is|was|came|vs|from|after|now|or|by|to|if|at|core|consensus|prior|headline|control|odds)\b/i;
@@ -154,10 +154,15 @@ function tableViz(t, raw, ctx) {
 
   if (/^time/i.test(h[0])) {
     const cv = col(h, /consensus/i), more = h.map((_, i) => i).filter(i => i > 1 && i !== cv);
+    // "Hot → ES | Hot → NQ | Soft → ES | Soft → NQ" becomes one small grid, a column per contract.
+    const out = more.map(i => [i, ...h[i].split(/\s*→\s*/)]), whens = [...new Set(out.map(x => x[1]))], whos = [...new Set(out.map(x => x[2]))];
+    const both = whos.length > 1 && out.every(x => x.length === 3);
+    const grid = r => both ? `<div class="out"><small></small>${whos.map(w => `<small>${esc(w)}</small>`).join('')}${whens.map(t => `<small>${esc(t)}</small>${whos.map(w => { const c = out.find(x => x[1] === t && x[2] === w); return `<span>${esc(c ? r[c[0]] : '')}</span>`; }).join('')}`).join('')}</div>`
+      : `${more.map(i => r[i] ? `<span class="sc"><small>${esc(h[i].replace(/\s*→\s*/, ' → '))}</small>${esc(r[i])}</span>` : '').join('')}`;
     return fig(`<ol class="tl">${R.map(r => {
       const m = cv > 0 && r[cv].match(/^([^(]*?\d[^(]*?)(?:\([^)]*\))?\s+vs\.?\s+(.+)$/i), a = m && val(m[1]), b = m && val(m[2]);
       const arrow = m && a != null && b != null ? (a > b ? '▲ ' : a < b ? '▼ ' : '= ') : '';
-      return `<li><time>${esc(r[0])}</time><div><b>${esc(r[1])}</b>${cv > 0 && r[cv] ? `<span>${arrow}${m ? `<strong>${esc(m[1].trim())}</strong> vs ${esc(m[2])}` : esc(r[cv])}</span>` : ''}${more.map(i => r[i] ? `<span class="sc"><small>${esc(h[i].replace(/\s*→\s*/, ' → '))}</small>${esc(r[i])}</span>` : '').join('')}</div></li>`;
+      return `<li><time>${esc(r[0])}</time><div><b>${esc(r[1])}</b>${cv > 0 && r[cv] ? `<span>${arrow}${m ? `<strong>${esc(m[1].trim())}</strong> vs ${esc(m[2])}` : esc(r[cv])}</span>` : ''}${grid(r)}</div></li>`;
     }).join('')}</ol>${cv > 0 ? '<p class="key">Consensus vs prior. ▲ above, ▼ below the prior.</p>' : ''}`);
   }
 
@@ -165,7 +170,7 @@ function tableViz(t, raw, ctx) {
   if (mv > 0 && lv > 0) {
     const get = r => { const m = r[mv].match(/([+−-]\s?[\d,.]+)\s?%/) || r[mv].match(/([+−-]\s?[\d,.]+)\s?(bp)/); return m && [val(m[1]), m[2] ? 'bp' : '%']; };
     const grp = { a: [], v: [], bp: [], x: [] };
-    for (const r of R) { const g = get(r); grp[!g ? 'x' : g[1] === 'bp' ? 'bp' : /vix/i.test(r[0]) ? 'v' : 'a'].push({ name: `**${r[0].replace(/\s*\(.*\)$/, '')}** ${r[lv]}`, v: g ? g[0] : null, text: g ? `${g[0] > 0 ? '+' : g[0] < 0 ? '−' : ''}${Math.abs(g[0])}${g[1] === 'bp' ? ' bp' : '%'}` : r[mv] }); }
+    for (const r of R) { const g = get(r); grp[!g ? 'x' : g[1] === 'bp' ? 'bp' : /vix|vxn/i.test(r[0]) ? 'v' : 'a'].push({ name: `**${r[0].replace(/\s*\(.*\)$/, '')}** ${r[lv]}`, v: g ? g[0] : null, text: g ? `${g[0] > 0 ? '+' : g[0] < 0 ? '−' : ''}${Math.abs(g[0])}${g[1] === 'bp' ? ' bp' : '%'}` : r[mv] }); }
     return fig(Object.entries(grp).filter(([, g]) => g.length).map(([k, g]) => bars(g, { signed: k === 'a' })).join(''), raw);
   }
 
