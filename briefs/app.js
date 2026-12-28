@@ -119,14 +119,15 @@ async function setup() {
     <h2>App</h2><p>Last synced ${stamp(S.index.updated)}</p><button class="btn alt" data-act="refresh">Sync now</button><button class="btn alt" data-act="lock">Forget code on this phone</button></div>`);
 }
 function lock(err) {
-  bar.hidden = true;
+  bar.hidden = true; delete document.documentElement.dataset.tone;
   app.innerHTML = `<form class="lock"><img src="icon-180.png" alt=""><h1>Briefs</h1><p>Paste the access code Claude gave you. You only do this once.</p><input id="code" aria-label="Access code" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXXX-XXXXX-…"><button class="btn">Open</button>${err ? `<p class="err" role="alert">${esc(err)}</p>` : ''}</form>`;
 }
-let tint = $('meta[name=theme-color]');
+const tint = () => { const c = getComputedStyle(document.documentElement).getPropertyValue('--field').trim(); document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.content = c; }); };
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', tint);
 function page(html, t = '') {
   bar.hidden = false; document.documentElement.dataset.tone = t; app.innerHTML = html;
   bar.querySelectorAll('button').forEach(b => b.toggleAttribute('aria-current', b.dataset.view === S.view));
-  tint.content = S.view === 'read' ? getComputedStyle(document.documentElement).getPropertyValue('--field').trim() : getComputedStyle(document.body).backgroundColor;
+  tint();
   const on = $('.chips [aria-pressed=true]'); if (on) on.parentNode.scrollLeft = on.offsetLeft - 18;
 }
 const draw = () => S.view === 'read' ? read() : S.view === 'history' ? history() : setup();
