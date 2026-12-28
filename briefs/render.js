@@ -83,8 +83,10 @@ export function bias(src) {
   const line = src.split('\n').find(l => /bias:?\**:?/i.test(l) && /\bES\b/.test(l));
   if (!line) return null;
   const out = [];
-  for (const m of line.matchAll(/\b(ES|NQ)\b[^·]*?(Long|Short|Neutral)\s*(Really hot|Hot|Mild)?\s*(?:\(([^,)·]*))?/gi))
-    out.push({ name: m[1].toUpperCase(), dir: m[2], conv: m[3] || '', score: num(m[4]) });
+  for (const m of line.matchAll(/\b(ES|NQ)\b[^·]*?(Long|Short|Neutral)\s*(Really hot|Hot|Mild)?\s*(?:\(([^)·]*))?/gi)) {
+    const [now, was] = (m[4] || '').split(',');
+    out.push({ name: m[1].toUpperCase(), dir: m[2], conv: m[3] || '', score: num(now), was: num(was) });
+  }
   return out.length ? out : null;
 }
 export const trigger = src => (src.match(/\*\*Trigger:?\*\*:?\s*(.+)/i) || [])[1] || '';

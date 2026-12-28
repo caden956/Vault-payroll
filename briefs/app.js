@@ -1,5 +1,6 @@
 import { keyFrom, open, seal, unb64 } from './crypto.js';
 import { bias, esc, inline, md, readTable, sections, trigger } from './render.js';
+import { context, visual } from './visuals.js';
 
 const REPO = 'caden956/Vault-payroll', BRANCH = 'briefs-data', DATA = 'briefs-data-v1';
 const $ = s => document.querySelector(s), app = $('#app'), bar = $('#bar');
@@ -51,29 +52,33 @@ const signed = n => n > 0 ? '+' + n : n < 0 ? '−' + -n : '0';
 const taskOf = id => S.index.tasks.find(t => t.id === id);
 
 /* Views */
-function gauge(n) {
+function gauge(n, was) {
   let s = '';
-  for (let i = -7; i <= 7; i++) s += `<i${(n > 0 && i > 0 && i <= n) || (n < 0 && i < 0 && i >= n) || (!n && !i) ? ' class="on"' : ''}></i>`;
-  return `<div class="gauge" role="img" aria-label="ES score ${signed(n)} on a scale of −7 to +7">${s}</div><div class="ends"><span>Short</span><span>Score ${signed(n)} of 7</span><span>Long</span></div>`;
+  for (let i = -7; i <= 7; i++) s += `<i${i === was && was !== n ? ' data-was' : ''}${(n > 0 && i > 0 && i <= n) || (n < 0 && i < 0 && i >= n) || (!n && !i) ? ' class="on"' : ''}></i>`;
+  return `<div class="gauge" role="img" aria-label="ES score ${signed(n)} on a scale of −7 to +7">${s}</div><div class="ends"><span>Short</span><span>Score ${signed(n)} of 7${was != null && was !== n ? `, was ${signed(was)}` : ''}</span><span>Long</span></div>`;
 }
 function hero(it, b, main) {
   if (b) {
     const [es, ...rest] = b, trig = trigger(main);
-    return `<p class="when">${stamp(it.at)}</p><div class="lead"><div class="big"><small>${esc(es.name)}</small>${esc(call(es))}</div>${rest.map(r => `<div class="nq"><small>${esc(r.name)}${r.score == null ? '' : ' ' + signed(r.score)}</small>${esc(call(r))}</div>`).join('')}</div>${es.score == null ? '' : gauge(es.score)}${trig ? `<p class="trig"><b>Trigger</b>${inline(trig)}</p>` : ''}`;
+    return `<p class="when">${stamp(it.at)}</p><div class="lead"><div class="big"><small>${esc(es.name)}</small>${esc(call(es))}</div>${rest.map(r => `<div class="nq"><small>${esc(r.name)}${r.score == null ? '' : ' ' + signed(r.score)}${r.was != null && r.was !== r.score ? `, was ${signed(r.was)}` : ''}</small>${esc(call(r))}</div>`).join('')}</div>${es.score == null ? '' : gauge(es.score, es.was)}${trig ? `<p class="trig"><b>Trigger</b>${inline(trig)}</p>` : ''}`;
   }
   return `<p class="when">${stamp(it.at)}</p><h1 class="head">${inline(it.headline || it.title)}</h1>`;
 }
+const mode = () => `<button class="mode" data-act="mode">${asText() ? 'Charts' : 'Full text'}</button>`;
+const asText = () => LS.get('mode') === 'text';
 function body(it, b) {
-  const src = it.tabs[S.tab]?.md || '', secs = sections(src);
+  const src = it.tabs[S.tab]?.md || '', secs = sections(src), text = asText(), ctx = context(it.tabs[0]?.md || '', b);
   const many = secs.filter(s => s.title).length > 1;
   let first = true;
   return secs.map(s => {
     let t = s.body;
     if (S.tab === 0 && b && /^bias$/i.test(s.title)) { t = (readTable(t)?.rest ?? t).replace(/^.*\*\*Trigger:?\*\*.*$/im, ''); if (!t.trim()) return ''; s = { title: 'The read', body: t }; }
-    if (!s.title) return `<div class="${many ? 'intro' : ''}">${md(t)}</div>`;
-    if (!many) return `<h3>${inline(s.title)}</h3>${md(t)}`;
-    const k = `open.${it.task}.${s.title}`, pref = LS.get(k), on = pref ? pref === '1' : first; first = false;
-    return `<details data-k="${esc(k)}"${on ? ' open' : ''}><summary>${inline(s.title)}</summary><div>${md(t)}</div></details>`;
+    const html = text ? md(t) : visual(t, s.title || it.tabs[S.tab].name, ctx);
+    if (!s.title) return `<div class="${many ? 'intro' : ''}">${html}</div>`;
+    if (!many) return `<h3>${inline(s.title)}</h3>${html}`;
+    // Charts on the main tab start open, because they read at a glance.
+    const k = `open.${it.task}.${s.title}`, pref = LS.get(k), on = pref ? pref === '1' : first || ((S.tab === 0 || secs.length < 5) && !text && /<figure|class="tl"/.test(html)); first = false;
+    return `<details data-k="${esc(k)}"${on ? ' open' : ''}><summary>${inline(s.title)}</summary><div>${html}</div></details>`;
   }).join('');
 }
 const offline = () => S.offline ? '<button class="note" data-act="refresh"><span>Offline. Showing the last sync</span><span>Retry</span></button>' : '';
@@ -94,8 +99,8 @@ async function read() {
     ${newer ? `<button class="note" data-item="${esc(newer.id)}"><span>Newer: ${esc(newer.headline)}</span><span>Open</span></button>` : ''}
     ${old ? `<button class="note" data-task="${esc(S.task)}"><span>You're reading an older report</span><span>Latest</span></button>` : ''}
     ${offline()}
-    ${it.tabs.length > 1 ? `<div class="seg">${it.tabs.map((x, i) => `<button data-tab="${i}" aria-pressed="${i === S.tab}">${esc(x.name)}</button>`).join('')}</div>` : ''}
-    <div class="body">${body(it, b)}</div>`, tone(b?.[0]));
+    ${it.tabs.length > 1 ? `<div class="tools"><div class="seg">${it.tabs.map((x, i) => `<button data-tab="${i}" aria-pressed="${i === S.tab}">${esc(x.name)}</button>`).join('')}</div>${mode()}</div>` : ''}
+    <div class="body">${body(it, b)}</div>${it.tabs.length > 1 ? '' : `<div class="tools">${mode()}</div>`}`, tone(b?.[0]));
 }
 function history() {
   const days = {};
@@ -162,6 +167,8 @@ document.addEventListener('click', async e => {
   else if (d.task) { S.task = d.task; LS.set('task', d.task); S.item = null; S.tab = 0; S.view = 'read'; scrollTo(0, 0); draw(); }
   else if (d.tab) { S.tab = +d.tab; draw(); }
   else if ('copy' in d) { try { await navigator.clipboard.writeText(b.previousElementSibling.textContent); b.textContent = 'Copied'; } catch { b.textContent = 'Hold to copy'; } }
+  else if (d.pick) { const f = b.closest('figure'); f.querySelectorAll('[data-pick]').forEach(x => x.setAttribute('aria-pressed', x === b)); f.querySelectorAll('[data-panel]').forEach(x => { x.hidden = x.dataset.panel !== d.pick; }); }
+  else if (d.act === 'mode') { LS.set('mode', asText() ? 'charts' : 'text'); draw(); }
   else if (d.act === 'notify') notify();
   // iOS only allows a copy straight from a tap, so nothing is awaited before this.
   else if (d.act === 'copylink') navigator.clipboard.writeText(S.link).then(() => { b.textContent = 'Copied'; }, () => { b.previousElementSibling.textContent = S.link; b.textContent = 'Hold to copy'; });
