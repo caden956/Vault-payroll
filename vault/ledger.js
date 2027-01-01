@@ -23,7 +23,7 @@ const Ledger = (() => {
   const none = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
   const signOf = (n, plus) => n < 0 ? '−' : plus && n > 0 ? '+' : ''
   const money = (c, plus = false) => c == null || !Number.isFinite(c) ? '–' : signOf(Math.round(c), plus) + '$' + two.format(Math.abs(Math.round(c)) / 100)
-  const short = (c, plus = true) => {                                      // for calendar cells and axes: −3,518
+  const short = (c, plus = true) => {                                      // for calendar cells and axes: −1,234
     const v = Math.abs(c) / 100
     return signOf(c, plus) + (v >= 1e6 ? two.format(v / 1e6) + 'm' : v >= 1e5 ? none.format(v / 1e3) + 'k' : v && v < 1 ? two.format(v) : none.format(v))
   }
