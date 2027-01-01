@@ -168,7 +168,9 @@
     if (!st.ready) { if (!$('.opening')) main.innerHTML = '<p class="opening"></p>'; return }
     if (visiting() && (st.empty || key)) {                                 // an iPhone keeps the installed app's data apart from Safari's, so install first
       mood(0); main.className = ''; document.body.classList.add('bare')
-      return void (main.innerHTML = lone('Add Vault to your Home Screen', !key ? 'It opens full screen, like any other app.' : Array.isArray(sealed) ? `Your ${many(inside(), 'day')} are already in it.` : sealed === 'shut' ? 'Your journal did not load. Check the connection and open the link again.' : 'Opening your journal', `<ol class="steps"><li>${icon('share', 24)}<span>Tap Share <small>(it may be under •••)</small></span></li><li>${icon('add', 24)}<span>Add to Home Screen</span></li><li>${$('#mark').innerHTML}<span>Open Vault from its icon</span></li></ol>${btn('stay', 'Use it in Safari instead', 'text')}`))
+      if (live === null) return void (main.innerHTML = lone('Vault', 'Checking the connection'))
+      if (!live) return void (main.innerHTML = lone('Can’t reach Vault’s site', 'This connection doesn’t get through to it, so a new icon would not open. Try mobile data or another Wi-Fi.', `<div class="pair">${btn('ask', 'Try again', 'solid')}${btn('stay', 'Use it in Safari', 'line')}</div>`))
+      return void (main.innerHTML = lone('Add Vault to your Home Screen', !key ? 'It opens full screen, like any other app.' : Array.isArray(sealed) ? `Your ${many(inside(), 'day')} are already in it.` : sealed === 'shut' ? 'Your journal did not load. Check the connection and open the link again.' : 'Opening your journal', `<ol class="steps"><li>${icon('share', 24)}<span>Tap Share <small>(it may be under •••)</small></span></li><li>${icon('add', 24)}<span>Add to Home Screen</span></li><li>${$('#mark').innerHTML}<span>Open Vault from its icon <small>(online the first time)</small></span></li></ol>${btn('stay', 'Use it in Safari instead', 'text')}`))
     }
     document.body.classList.toggle('bare', st.empty)
     if (st.empty && sealed === 'opening' && Store.isNew()) { mood(0); main.className = ''; return void (main.innerHTML = lone('Vault', 'Opening your journal')) }
@@ -446,13 +448,14 @@
     if (await save([...put], 'Restored')) { Store.use(to); ui.month = ''; ui.range = 'all'; ui.fresh = true; close(); render() } else b.disabled = false
   }
 
-  /* ---- a private link: the journal lies sealed beside the app, and only the link can open it ---- */
+  /* ---- a private link: the journal lies sealed in the page or beside it, and only the link can open it ---- */
   let sealed = key ? 'opening' : ''                                        // then the accounts inside, or 'shut'
   const inside = () => sum(sealed, x => x.days.length), visiting = () => hosted && ios && !own && !ui.stay
   async function unseal() {
     try {
-      const r = await fetch('journal.bin'); if (!r.ok) throw 0
-      const b = new Uint8Array(await r.arrayBuffer()), raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+      const bytes = t => Uint8Array.from(atob(t), c => c.charCodeAt(0)), here = $('#journal')
+      const r = here ? null : await fetch('journal.bin'); if (r && !r.ok) throw 0
+      const b = here ? bytes(here.content.textContent.trim()) : new Uint8Array(await r.arrayBuffer()), raw = bytes(key.replace(/-/g, '+').replace(/_/g, '/'))
       const k = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt'])
       sealed = L.readBackup(JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, k, b.subarray(12)))))
     } catch { sealed = 'shut' }
@@ -513,7 +516,7 @@
     oldvault: () => restoreSheet(L.readBackup(old())),
     backup: async () => { if (await give(`vault-${today()}.json`, JSON.stringify(L.writeBackup(await Store.everything(), st.id)), 'application/json')) { Store.local('vault.saved', today()); if (ui.tab === 'settings') render() } },
     csv: () => give(`vault-${acct().name.replace(/[^\w-]+/g, '-').toLowerCase()}-${today()}.csv`, L.writeCsv(acct(), st.days, st.flows), 'text/csv'),
-    stay: () => { ui.stay = true; return key ? moveIn() : render() }, install: async () => { const p = offer; offer = null; await p.prompt(); render() },
+    ask, stay: () => { ui.stay = true; return key ? moveIn() : render() }, install: async () => { const p = offer; offer = null; await p.prompt(); render() },
     spoilt: () => give('vault-damaged.json', Store.local(Store.SPOILT) || '', 'application/json')
   }
   async function run(name, arg) { try { await acts[name]?.(arg) } catch (e) { fail(e) } }
@@ -533,17 +536,31 @@
   addEventListener('hashchange', route)
   let wide = innerWidth, rz
   addEventListener('resize', () => { if (innerWidth === wide) return; wide = innerWidth; clearTimeout(rz); rz = setTimeout(refresh, 120) })
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && !sheet.open) refresh() })
+  /* ---- before it goes on the Home Screen: the new icon starts with nothing kept on the phone, so the site has to answer ---- */
+  let live = null                                                          // true, false, or null while asking
+  async function ask() {
+    live = null; render(); let ok = false
+    for (let i = 1; i < 4 && !ok; i++) {
+      if (i > 1) await new Promise(go => setTimeout(go, 500 * i))
+      ok = await fetch('manifest.webmanifest?ask=' + Date.now(), { cache: 'no-store', signal: AbortSignal.timeout?.(6000) }).then(r => r.ok && !r.redirected, () => false)
+    }
+    live = ok; render()
+  }
+  const again = () => { if (visiting() && live === false) ask() }          // he switched networks and came back
+  addEventListener('online', again)
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !sheet.open) { refresh(); again() } })
 
   ui.tab = tab()
   render()
   Store.open(() => refresh())
   if (key && (visiting() || (st.empty && Store.isNew()))) unseal()
+  if (visiting() && (st.empty || key)) ask()
   if (hosted) {
     addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; if (ui.tab === 'settings') render() })
     navigator.storage?.persist?.().catch(() => {})
     const sw = navigator.serviceWorker, before = !!sw?.controller
     sw?.register('sw.js').catch(() => {})
-    sw?.addEventListener('controllerchange', () => { if (before && !sheet.open && performance.now() < 15000) location.reload() })   // a new version that arrives while opening shows at once
+    sw?.addEventListener('controllerchange', () => { if (before && !sheet.open && (visiting() || performance.now() < 15000)) location.reload() })   // a new version that arrives while opening shows at once; the install screen has nothing to lose, so it may come later
   }
 })()
