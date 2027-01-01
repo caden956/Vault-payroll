@@ -1,6 +1,6 @@
 /* ---------- charts: every drawing in the app, as plain SVG ---------- */
 const Charts = (() => {
-  const TONE = { win: 'up', loss: 'down', be: 'even' }, HEX = { up: '#2bd98f', down: '#ff5c68', even: '#f7bc5b', blue: '#7fb0ff' }
+  const TONE = { win: 'up', loss: 'down', be: 'even' }, HEX = { up: '#2bd98f', down: '#ff5c68', even: '#f7bc5b', blue: '#7fb0ff', moved: '#c9d3e6' }
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
   const r1 = v => Math.round(v * 10) / 10
   let serial = 0
@@ -26,50 +26,66 @@ const Charts = (() => {
 
   function hold(el, show, hide) {                                          // hover, press or slide to read; a quick tap keeps the reading for a moment
     let x = 0, y = 0, t
+    const rest = () => { if (el.isConnected) hide() }                      // not once the page has been drawn again
     el.onpointerdown = e => { clearTimeout(t); x = e.clientX; y = e.clientY; el.setPointerCapture?.(e.pointerId); show(e) }
     el.onpointermove = e => { if (e.pointerType === 'mouse' || e.buttons) show(e) }
-    el.onpointerup = e => { if (e.pointerType !== 'mouse') t = setTimeout(hide, Math.hypot(e.clientX - x, e.clientY - y) < 8 ? 1800 : 0) }
+    el.onpointerup = e => { if (e.pointerType !== 'mouse') t = setTimeout(rest, Math.hypot(e.clientX - x, e.clientY - y) < 8 ? 1800 : 0) }
     el.onpointerleave = e => { if (e.pointerType === 'mouse') hide() }
     el.onpointercancel = hide
   }
   const glow = (id, by) => `<filter id="g${id}" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${by}"/></filter>`
 
-  /* the balance: drag along it to read any day */
+  /* The balance: drag along it to read any day or transfer. Each point is { v: the balance, g: what trading has made so far, moved: a transfer }.
+     The line is the real balance and the dotted level is the money put in, so money moving in or out steps both and never looks like a win or a loss. */
   function curve(el, pts, { label, months, read }) {
-    const W = el.clientWidth, H = el.clientHeight, id = ++serial, top = 36, bottom = H - 42, side = 22
+    const W = el.clientWidth, H = el.clientHeight, id = ++serial, top = 36, bottom = H - 42, side = 22, n = pts.length
     if (W < 80) return
-    const v = pts.map(p => p.v), lo = Math.min(...v), hi = Math.max(...v), flat = hi === lo
-    const x = i => pts.length < 2 ? W - side : (W - side) * i / (pts.length - 1), y = c => flat ? H * .5 : top + (bottom - top) * (hi - c) / (hi - lo)
-    const P = pts.map((p, i) => [x(i), y(p.v)]), base = y(v[0]), path = pts.length > 1 ? smooth(P) : `M0 ${base}H${W - side}`, end = P.at(-1), tone = flat ? 'blue' : v.at(-1) >= v[0] ? 'up' : 'down', ink = flat ? HEX.blue : `url(#l${id})`
+    const v = pts.map(p => p.v), lo = Math.min(...v), hi = Math.max(...v), flat = hi === lo, tint = g => HEX[g > 0 ? 'up' : g < 0 ? 'down' : 'blue']
+    const x = i => n < 2 ? W - side : (W - side) * i / (n - 1), y = c => flat ? H * .5 : top + (bottom - top) * (hi - c) / (hi - lo)
+    const P = pts.map((p, i) => [x(i), y(p.v)]), end = P.at(-1), runs = [{ P: n < 2 ? [[0, end[1]], end] : [P[0]], put: v[0], still: true }], steps = []
+    pts.forEach((p, i) => {                                                // a run of trading days between two transfers
+      if (!i) return
+      const r = runs.at(-1)
+      if (p.moved) { r.P.push([x(i), y(v[i - 1])]); steps.push(`M${r1(x(i))} ${r1(y(v[i - 1]))}V${r1(y(p.v))}`); runs.push({ P: [P[i]], put: p.v - p.g, still: !p.g }) }
+      else { r.P.push(P[i]); if (p.g) r.still = false }
+    })
+    let defs = '', areas = '', lines = '', rule = ''
+    runs.forEach((r, k) => {
+      const key = id + '_' + k, at = y(r.put), z = r1(Math.max(top - 14, Math.min(bottom + 14, at))), d = smooth(r.P), x0 = r1(r.P[0][0]), x1 = r1(r.P.at(-1)[0]), last = k === runs.length - 1
+      if (Math.abs(z - at) < 1) rule += `M${x0} ${z}H${last ? W : x1}`
+      if (r.P.length < 2) return
+      if (!r.still) { defs += twoTone(key, Math.min(top, z), z, Math.max(bottom, z), .42); areas += `<path d="${d}L${x1} ${z}L${x0} ${z}Z" fill="url(#a${key})"/>` }
+      lines += `<path d="${d}" stroke="${r.still ? HEX.blue : `url(#l${key})`}"/>`
+    })
     const tag = (i, up) => {                                               // the highest and lowest point, named
       const [px, py] = P[i], a = px < 46 ? 'start' : px > W - 46 ? 'end' : 'middle'
       return `<text class="tip" x="${r1(px < 46 ? 8 : px > W - 46 ? W - 8 : px)}" y="${r1(up ? py - 12 : py + 20)}" text-anchor="${a}">${esc(label(v[i]))}</text>`
     }
-    const iHi = v.indexOf(hi), iLo = v.lastIndexOf(lo)
+    const iHi = v.indexOf(hi), iLo = v.lastIndexOf(lo), far = end[0], lit = px => px < .82 * far ? 1 : 1 - .88 * (px / far - .82) / .18
+    const fade = [[0, 1], [.82 * far, 1], ...pts.flatMap((p, i) => p.moved ? [[x(i) - 16, lit(x(i))], [x(i), 0], [x(i) + 16, lit(x(i))]] : []), [far, .12]].filter(([px]) => px >= 0 && px <= far).sort((a, b) => a[0] - b[0])   // the colour under the line softens at each transfer and towards today
     let prev = -99                                                         // month names, never on top of each other
     const dates = months.map(([i, t]) => { const px = Math.max(20, x(i)), last = px > W - 60; if (px - prev < 52) return ''; prev = px; return `<text x="${last ? W - 14 : r1(px)}" y="${H - 4}" class="dim" ${last ? 'text-anchor="end"' : ''}>${esc(t)}</text>` }).join('')
-    el.innerHTML = `<svg width="${W}" height="${H}" class="draw"><defs>${twoTone(id, Math.min(top, base), base, Math.max(bottom, base), .42)}${glow(id, 7)}<linearGradient id="f${id}"><stop offset=".82" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity=".12"/></linearGradient><mask id="m${id}"><rect width="${r1(end[0])}" height="${H}" fill="url(#f${id})"/></mask></defs>
-      <path d="${path}L${r1(end[0])} ${r1(base)}L0 ${r1(base)}Z" fill="url(#a${id})" mask="url(#m${id})"/>
-      <path d="M0 ${r1(base)}H${W}" class="rule"/>${dates}
-      <path d="${path}" fill="none" stroke="${ink}" stroke-width="7" stroke-opacity=".55" ${flat ? '' : `filter="url(#g${id})"`}/><path d="${path}" fill="none" stroke="${ink}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-      ${flat ? '' : (iHi > 0 ? tag(iHi, true) : '') + (iLo > 0 && iLo < v.length - 2 && v[0] - lo > .08 * (hi - lo) ? tag(iLo, false) : '')}
-      <g class="end" fill="${HEX[tone]}"><circle cx="${r1(end[0])}" cy="${r1(end[1])}" r="11" opacity=".18"/><circle cx="${r1(end[0])}" cy="${r1(end[1])}" r="4.500"/></g>
+    el.innerHTML = `<svg width="${W}" height="${H}" class="draw"><defs>${defs}${glow(id, 7)}<linearGradient id="f${id}" gradientUnits="userSpaceOnUse" x2="${r1(far)}">${fade.map(([px, o]) => `<stop offset="${(px / far).toFixed(4)}" stop-color="#fff" stop-opacity="${o.toFixed(2)}"/>`).join('')}</linearGradient><mask id="m${id}"><rect width="${r1(far)}" height="${H}" fill="url(#f${id})"/></mask></defs>
+      <g mask="url(#m${id})">${areas}</g><path d="${rule || 'M0 0'}" class="rule"/>${dates}
+      <g fill="none" stroke-width="7" stroke-opacity=".55" ${flat ? '' : `filter="url(#g${id})"`}>${lines}</g><path d="${steps.join('') || 'M0 0'}" class="moved"/><g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${lines}</g>
+      ${flat ? '' : (iHi > 0 ? tag(iHi, true) : '') + (iLo > 0 && iLo < n - 2 && v[0] - lo > .08 * (hi - lo) ? tag(iLo, false) : '')}
+      <g class="end" fill="${tint(pts.at(-1).g)}"><circle cx="${r1(end[0])}" cy="${r1(end[1])}" r="11" opacity=".18"/><circle cx="${r1(end[0])}" cy="${r1(end[1])}" r="4.500"/></g>
       <g class="cur" visibility="hidden"><rect y="0" width="${W}" height="${H}" class="shade"/><path d="M0 8V${H - 22}" class="hair"/><circle r="10" opacity=".25"/><circle r="5" class="pin"/></g></svg>`
     const cur = el.querySelector('.cur'), [shade, hair, halo, pin] = cur.children
-    let at = pts.length
+    let at = n
     const show = i => {
-      i = Math.max(0, Math.min(pts.length - 1, i)); if (i === at) return
+      i = Math.max(0, Math.min(n - 1, i)); if (i === at) return
       at = i
-      const [px, py] = P[i], c = HEX[v[i] > v[0] ? 'up' : v[i] < v[0] ? 'down' : 'blue']
+      const [px, py] = P[i], c = pts[i].moved ? HEX.moved : tint(pts[i].g)
       shade.setAttribute('x', px); hair.setAttribute('transform', `translate(${px} 0)`)
       for (const k of [halo, pin]) { k.setAttribute('cx', px); k.setAttribute('cy', py); k.setAttribute('fill', c) }
       cur.setAttribute('visibility', 'visible'); el.classList.add('held'); read(pts[i], i)
     }
-    const hide = () => { if (at === pts.length) return; at = pts.length; cur.setAttribute('visibility', 'hidden'); el.classList.remove('held'); read(null) }
-    const near = e => Math.round((e.clientX - el.getBoundingClientRect().left) / (W - side) * (pts.length - 1))
-    if (pts.length < 2) return
+    const hide = () => { if (at === n) return; at = n; cur.setAttribute('visibility', 'hidden'); el.classList.remove('held'); read(null) }
+    const near = e => Math.round((e.clientX - el.getBoundingClientRect().left) / (W - side) * (n - 1))
+    if (n < 2) return
     hold(el, e => show(near(e)), hide)
-    el.onblur = hide
+    el.onblur = () => { if (el.isConnected) hide() }
     el.onkeydown = e => {
       const k = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
       if (k) { e.preventDefault(); show(at + k) } else if (e.key === 'Escape') hide()

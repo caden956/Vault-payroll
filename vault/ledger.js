@@ -15,6 +15,7 @@ const Ledger = (() => {
   const MAX = 99999999999
   const uid = () => globalThis.crypto?.randomUUID?.() ?? 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10)
   const sum = (xs, f = x => x) => xs.reduce((t, x) => t + f(x), 0)
+  const FEE = 3000                                                         // what Tradovate takes for a wire out, in cents: the fee to start from
   const byDate = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0
 
   /* ---- money ---- */
@@ -229,7 +230,7 @@ const Ledger = (() => {
     const name = String(a?.name ?? '').trim().slice(0, 40)
     must(name, 'An account needs a name.')
     must(cents(a.base) && a.base >= 0, 'The starting balance must be zero or more.')
-    const o = { name, base: a.base, fee: cents(a.fee) && a.fee >= 0 ? a.fee : 0, pay: a.pay >= 0 && a.pay <= 100 ? Number(a.pay) : 20, stop: a.stop > 0 && a.stop <= 100 ? Number(a.stop) : null }
+    const o = { name, base: a.base, fee: cents(a.fee) && a.fee >= 0 ? a.fee : /tradovate/i.test(name) ? FEE : 0, pay: a.pay >= 0 && a.pay <= 100 ? Number(a.pay) : 20, stop: a.stop > 0 && a.stop <= 100 ? Number(a.stop) : null }
     if (a.at) o.at = String(a.at)
     return o
   }
@@ -239,7 +240,7 @@ const Ledger = (() => {
     if (j && j.version === undefined && j.entries && typeof j.entries === 'object') {
       const c = n => { const x = typeof n === 'number' ? Math.round(n * 100) : null; must(cents(x), 'An amount in this file is not valid.'); return x }
       return [{
-        id: 'main', account: cleanAccount({ name: 'Tradovate', base: c(j.base), fee: 3000 }),
+        id: 'main', account: cleanAccount({ name: 'Tradovate', base: c(j.base) }),
         days: Object.entries(j.entries).map(([date, n]) => cleanDay({ date, pnl: c(n), outcome: n > 0 ? 'win' : n < 0 ? 'loss' : 'be' })).sort(byDate),
         flows: (j.withdrawals || []).map(w => cleanFlow({ date: w.date, cash: -c(w.amount ?? w.amt) }))
       }]
@@ -248,10 +249,12 @@ const Ledger = (() => {
     return j.accounts.map(a => {
       const days = (a.days || []).map(d => cleanDay({ ...d, ...d.x })).sort(byDate)
       must(new Set(days.map(d => d.date)).size === days.length, 'The file has the same day twice.')
+      const ids = new Set(), flows = (a.flows || []).map(cleanFlow).sort(byDate)
+      for (const f of flows) { if (ids.has(f.id)) f.id = uid(); ids.add(f.id) }   // two transfers under one name stay two
       return {
         id: goodId(a.id) ? a.id : uid(), active: a.id === j.active,
-        account: cleanAccount({ name: a.name, base: a.base, fee: a.defaultWithdrawalFee ?? (/tradovate/i.test(a.name) ? 3000 : 0), ...a.x }),
-        days, flows: (a.flows || []).map(cleanFlow).sort(byDate)
+        account: cleanAccount({ name: a.name, base: a.base, fee: a.defaultWithdrawalFee, ...a.x }),
+        days, flows
       }
     })
   }
@@ -319,13 +322,14 @@ const Ledger = (() => {
     const put = (date, sym, net, trip, traded = true) => {
       const d = days.get(date) ?? days.set(date, { date, net: 0, parts: {}, trips: new Set(), traded: false }).get(date)
       d.net += net; d.traded ||= traded; if (sym) d.parts[sym] = (d.parts[sym] || 0) + net; if (trip) d.trips.add(trip)
+      return d
     }
     const finish = (kind, extra) => {
       for (const d of days.values()) if (!d.traded && d.net) flows.push({ date: d.date, cash: d.net, kind: d.net < 0 ? 'cost' : 'credit', note: 'Broker adjustment' })   // no trade that day
-      const out = [...days.values()].filter(d => d.traded && isWeekday(d.date) && (d.net || d.trips.size)).map(d => {
+      const out = [...days.values()].filter(d => d.traded && isWeekday(d.date) && (d.net || d.trips.size || d.count || d.even)).map(d => {
         const loose = d.net - sum(Object.values(d.parts)), parts = Object.entries(d.parts).map(([symbol, net]) => ({ symbol, net }))
         if (loose && parts.length) parts.reduce((m, p) => Math.abs(p.net) > Math.abs(m.net) ? p : m).net += loose
-        return { date: d.date, pnl: d.net, outcome: d.net > 0 ? 'win' : d.net < 0 ? 'loss' : 'be', trades: d.trips.size || null, parts }
+        return { date: d.date, pnl: d.net, outcome: d.even ? 'be' : d.net > 0 ? 'win' : d.net < 0 ? 'loss' : 'be', trades: d.count || d.trips.size || null, parts }
       }).sort(byDate)
       return { kind, days: out, flows: flows.sort(byDate), notes, from: out[0]?.date, to: out.at(-1)?.date, ...extra }
     }
@@ -344,10 +348,11 @@ const Ledger = (() => {
         const type = key(r.type)
         let what = CASH.find(([re]) => re.test(type))
         if (!what) { other.add(r.type); what = [0, r.delta < 0 ? 'cost' : 'credit'] }
-        if (!r.delta || what[1] === null) continue
+        const paired = /paired/.test(type) && !/cancel|adjust|reconcil/.test(type)
+        if ((!r.delta && !paired) || what[1] === null) continue            // a trade closed where it was opened still counts as a trade
         if (what[1] === 'trade') {
           let date = r.date; while (!isWeekday(date)) date = add(date, 1)
-          put(date, r.con ? root(r.con) : '', r.delta, /paired/.test(type) && !/cancel/.test(type) ? r.stamp + r.con : null, !/adjust|reconcil/.test(type))
+          put(date, r.con ? root(r.con) : '', r.delta, paired ? r.stamp + r.con : null, !/adjust|reconcil/.test(type))
         }
         else if (what[1] === 'move') flows.push({ date: r.date, cash: r.delta })
         else if (what[1] === 'movefee') {
@@ -373,18 +378,21 @@ const Ledger = (() => {
     const cd = at('newyorkdate', 'nydate', 'tradedate', 'date', 'day', 'closedate', 'exittime', 'closetime', 'timestamp')
     const cp = at('netplusd', 'netpl', 'netpnl', 'netprofit', 'totalrealizedpnl', 'realizedpnl', 'realizedpl', 'pnl', 'pl', 'profit', 'profitloss')
     must(cd >= 0 && cp >= 0, 'No P&L found in this file. Export Cash History from Tradovate.')
-    const cs = at('symbol', 'contract', 'instrument'), ct = at('type')
+    const cs = at('symbol', 'contract', 'instrument'), ct = at('type'), cr = at('result', 'outcome'), cn = at('trades', 'tradecount')
     rows.forEach((r, i) => {
       if (!(r[cp] || '').trim() || (ct >= 0 && /deposit|withdraw|balance|cost|credit/i.test(r[ct]))) return
       const w = when(r[cd] || ''), p = parse(r[cp])
       if (!w || p === null) throw bad(i)
-      if (isWeekday(w.date)) put(w.date, cs >= 0 && r[cs]?.trim() ? root(r[cs]) : '', p, null)
+      if (!isWeekday(w.date)) return
+      const d = put(w.date, cs >= 0 && r[cs]?.trim() ? root(r[cs]) : '', p, null), n = Number(r[cn])
+      d.even = (d.even ?? true) && /^(even|breakeven|be)$/.test(key(r[cr] ?? ''))   // the file's own word for the day, as in Vault's spreadsheet
+      if (Number.isInteger(n) && n > 0) d.count = (d.count || 0) + n
     })
     return finish('table', {})
   }
 
   return {
-    SYMBOLS, BIAS, OUTCOME, uid, sum, byDate, money, short, pct, plain, parse, add, dow, monday, addMonth, monthEnd, isDate, isWeekday, closed, day, ny, instant, lastSession, futuresDay,
+    SYMBOLS, FEE, BIAS, OUTCOME, uid, sum, byDate, money, short, pct, plain, parse, add, dow, monday, addMonth, monthEnd, isDate, isWeekday, closed, day, ny, instant, lastSession, futuresDay,
     walk, tally, summary, opening, leaving, whatIf, spread, periods, periodName, split, paydays, cleanDay, cleanFlow, cleanAccount, readBackup, writeBackup, writeCsv, readBroker, root
   }
 })()

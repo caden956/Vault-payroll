@@ -1,7 +1,15 @@
 /* Keeps the app on the device so it opens at once and works offline. The journal itself is never here: it lives in the app's own storage. */
-const SHELL = 'vault-shell-ac3d46de05', FILES = ["./","style.css","ledger.js","store.js","charts.js","app.js","fonts/figtree.woff2","manifest.webmanifest","icon-180.png","icon-512.png"]
+const VERSION = 'c149ce7b83', SHELL = 'vault-shell-' + VERSION, FILES = ["./","style.css","ledger.js","store.js","charts.js","app.js","fonts/figtree.woff2","manifest.webmanifest","icon-180.png","icon-512.png"]
 
-self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())))
+self.addEventListener('install', e => e.waitUntil((async () => {
+  const c = await caches.open(SHELL)
+  await Promise.all(FILES.map(async f => {
+    const r = await fetch(f + '?v=' + VERSION, { cache: 'reload' })        // an address no cache on the way has seen, so old and new files never mix
+    if (!r.ok) throw Error('Could not fetch ' + f)
+    await c.put(f, r)
+  }))
+  await self.skipWaiting()
+})()))
 self.addEventListener('activate', e => e.waitUntil((async () => {
   for (const k of await caches.keys()) if (k.startsWith('vault-shell-') && k !== SHELL) await caches.delete(k)
   await self.clients.claim()
