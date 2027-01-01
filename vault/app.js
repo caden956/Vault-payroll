@@ -5,9 +5,11 @@
   const TABS = { overview: 'Overview', calendar: 'Calendar', analytics: 'Analytics', settings: 'Settings' }
   const RANGES = { w: '1W', m: '1M', q: '3M', y: 'YTD', all: 'All' }
   const ui = { tab: 'overview', range: 'all', month: '', kind: 'month', pick: '', list: 'all', hide: Store.local('vault.hide') === '1', fresh: true }
-  const hosted = !!$('link[rel=manifest]')                                 // on its own web address, not opened as a single file
+  const hosted = !!$('link[rel=apple-touch-icon]')                         // on its own web address, not opened as a single file
   const own = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches   // opened from its own icon
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+
+  const key = /^#([\w-]{43})$/.exec(location.hash)?.[1]                    // a private link: it holds the key to the journal that lies sealed beside the app
 
   /* ---- small pieces ---- */
   const ICON = {
@@ -164,13 +166,14 @@
     const note = $('#note'), say = st.odd.size ? `${many(st.odd.size, 'entry', 'entries')} could not be read` : st.mode === 'memory' && !st.empty ? 'This browser is not saving. Export a backup before you leave.' : ''
     note.hidden = !say; note.textContent = say
     if (!st.ready) { if (!$('.opening')) main.innerHTML = '<p class="opening"></p>'; return }
-    if (st.empty && hosted && ios && !own && !ui.stay) {                   // an iPhone keeps the installed app's data apart from Safari's, so install first
-      mood(0); document.body.classList.add('bare')
-      return void (main.innerHTML = lone('Add Vault to your Home Screen', 'It opens full screen, like any other app.', `<ol class="steps"><li>${icon('share', 24)}<span>Tap Share <small>(it may be under •••)</small></span></li><li>${icon('add', 24)}<span>Add to Home Screen</span></li><li>${$('#mark').innerHTML}<span>Open Vault from its icon</span></li></ol>${btn('stay', 'Use it in Safari instead', 'text')}`))
+    if (visiting() && (st.empty || key)) {                                 // an iPhone keeps the installed app's data apart from Safari's, so install first
+      mood(0); main.className = ''; document.body.classList.add('bare')
+      return void (main.innerHTML = lone('Add Vault to your Home Screen', !key ? 'It opens full screen, like any other app.' : Array.isArray(sealed) ? `Your ${many(inside(), 'day')} are already in it.` : sealed === 'shut' ? 'Your journal did not load. Check the connection and open the link again.' : 'Opening your journal', `<ol class="steps"><li>${icon('share', 24)}<span>Tap Share <small>(it may be under •••)</small></span></li><li>${icon('add', 24)}<span>Add to Home Screen</span></li><li>${$('#mark').innerHTML}<span>Open Vault from its icon</span></li></ol>${btn('stay', 'Use it in Safari instead', 'text')}`))
     }
     document.body.classList.toggle('bare', st.empty)
+    if (st.empty && sealed === 'opening' && Store.isNew()) { mood(0); main.className = ''; return void (main.innerHTML = lone('Vault', 'Opening your journal')) }
     if (st.empty && st.spoilt) { mood(0); main.className = ''; return void (main.innerHTML = lone('Your journal could not be read', 'Restore your last backup.', `<div class="pair">${btn('file', 'Restore a backup', 'solid')}${btn('account:new', 'Start fresh', 'line')}</div>${btn('spoilt', 'Save the damaged file', 'text')}`)) }
-    if (st.empty) { mood(0); main.className = ''; return void (main.innerHTML = lone('Vault', 'Your trading journal.', `<div class="pair">${btn('file', 'Restore a backup', 'solid')}${btn('account:new', 'Start fresh', 'line')}</div>${old() ? btn('oldvault', 'Use the journal saved in this browser', 'text') : ''}`)) }
+    if (st.empty) { mood(0); main.className = ''; return void (main.innerHTML = lone('Vault', sealed === 'shut' ? 'Your journal did not load. Check the connection and reopen Vault, or restore a backup.' : 'Your trading journal.', `<div class="pair">${btn('file', 'Restore a backup', 'solid')}${btn('account:new', 'Start fresh', 'line')}</div>${old() ? btn('oldvault', 'Use the journal saved in this browser', 'text') : ''}`)) }
     ui.month ||= L.lastSession().slice(0, 7)
     main.className = ui.tab
     main.innerHTML = { overview, calendar, analytics, settings: settingsPage }[ui.tab]()
@@ -428,6 +431,7 @@
     K = { list, match }
     open('Restore', `${list.map(x => { const s = L.summary(x.account, x.days, x.flows); return `<div class="row"><span class="grow">${esc(x.account.name)}<small>${many(x.days.length, 'day')}</small></span><span class="n">${m(s.now)}</span></div>` }).join('')}<div class="pair">${st.empty ? '' : btn('restore:replace', 'Replace all', 'line')}${btn('restore:merge', st.empty ? 'Restore' : 'Merge', 'solid', 'id="r-go"')}</div>`)
   }
+  const pack = (x, id, account) => [[`accounts/${id}`, account], ...x.days.map(d => [`accounts/${id}/days/${d.date}`, d]), ...x.flows.map(({ id: f, ...v }) => [`accounts/${id}/flows/${f}`, v])]
   async function restore(how) {
     const ops = [], b = $('#r-go')
     let to = null
@@ -435,13 +439,33 @@
     const put = new Map(ops)
     for (const x of K.list) {
       const was = how === 'merge' ? K.match(x) : null, id = was?.id ?? x.id
-      put.set(`accounts/${id}`, { at: was?.at ?? new Date().toISOString(), ...x.account, ...(was ? { stop: x.account.stop ?? was.stop ?? null } : {}) })
-      for (const d of x.days) put.set(`accounts/${id}/days/${d.date}`, d)
-      for (const { id: f, ...v } of x.flows) put.set(`accounts/${id}/flows/${f}`, v)
+      for (const [p, v] of pack(x, id, { at: was?.at ?? new Date().toISOString(), ...x.account, ...(was ? { stop: x.account.stop ?? was.stop ?? null } : {}) })) put.set(p, v)
       if (x.active || !to) to = id
     }
     b.disabled = true
     if (await save([...put], 'Restored')) { Store.use(to); ui.month = ''; ui.range = 'all'; ui.fresh = true; close(); render() } else b.disabled = false
+  }
+
+  /* ---- a private link: the journal lies sealed beside the app, and only the link can open it ---- */
+  let sealed = key ? 'opening' : ''                                        // then the accounts inside, or 'shut'
+  const inside = () => sum(sealed, x => x.days.length), visiting = () => hosted && ios && !own && !ui.stay
+  async function unseal() {
+    try {
+      const r = await fetch('journal.bin'); if (!r.ok) throw 0
+      const b = new Uint8Array(await r.arrayBuffer()), raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+      const k = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt'])
+      sealed = L.readBackup(JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, k, b.subarray(12)))))
+    } catch { sealed = 'shut' }
+    await moveIn()
+  }
+  async function moveIn() {                                                // onto the device once, and never over a journal that is there
+    if (visiting() || !st.empty || !Store.isNew()) return render()
+    if (!Array.isArray(sealed)) return render()
+    ui.month = ''; ui.range = 'all'; ui.fresh = true
+    await Store.apply(sealed.flatMap(x => pack(x, x.id, { at: new Date().toISOString(), ...x.account })))
+    Store.use((sealed.find(x => x.active) ?? sealed[0]).id)
+    if (own || !ios) history.replaceState(null, '', ios ? location.pathname : './')   // the key need not stay in the address
+    toast(many(inside(), 'day') + ' loaded')
   }
 
   /* ---- saving files out ---- */
@@ -489,7 +513,7 @@
     oldvault: () => restoreSheet(L.readBackup(old())),
     backup: async () => { if (await give(`vault-${today()}.json`, JSON.stringify(L.writeBackup(await Store.everything(), st.id)), 'application/json')) { Store.local('vault.saved', today()); if (ui.tab === 'settings') render() } },
     csv: () => give(`vault-${acct().name.replace(/[^\w-]+/g, '-').toLowerCase()}-${today()}.csv`, L.writeCsv(acct(), st.days, st.flows), 'text/csv'),
-    stay: () => { ui.stay = true; render() }, install: async () => { const p = offer; offer = null; await p.prompt(); render() },
+    stay: () => { ui.stay = true; return key ? moveIn() : render() }, install: async () => { const p = offer; offer = null; await p.prompt(); render() },
     spoilt: () => give('vault-damaged.json', Store.local(Store.SPOILT) || '', 'application/json')
   }
   async function run(name, arg) { try { await acts[name]?.(arg) } catch (e) { fail(e) } }
@@ -514,6 +538,7 @@
   ui.tab = tab()
   render()
   Store.open(() => refresh())
+  if (key && (visiting() || (st.empty && Store.isNew()))) unseal()
   if (hosted) {
     addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; if (ui.tab === 'settings') render() })
     navigator.storage?.persist?.().catch(() => {})

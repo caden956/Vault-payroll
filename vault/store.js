@@ -45,6 +45,7 @@ const Store = (() => {
     spreadOut(); tell()
     return undo.reverse()
   }
+  const isNew = () => local(KEY) === null                                 // this device has never held a journal; one that was emptied on purpose is not new
   const everything = () => st.accounts.map(({ id, ...a }) => ({ id, account: a, days: days(id), flows: flows(id) }))   // all accounts, for a backup
-  return { st, open, use, apply, everything, account, local, SPOILT }
+  return { st, open, use, apply, everything, account, local, isNew, SPOILT }
 })()

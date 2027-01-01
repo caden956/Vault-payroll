@@ -1,5 +1,5 @@
 /* Keeps the app on the device so it opens at once and works offline. The journal itself is never here: it lives in the app's own storage. */
-const VERSION = 'cbaa3b0401', SHELL = 'vault-shell-' + VERSION, FILES = ["./","style.css","ledger.js","store.js","charts.js","app.js","fonts/figtree.woff2","manifest.webmanifest","icon-180.png","icon-512.png"]
+const VERSION = '78bc7429a7', SHELL = 'vault-shell-' + VERSION, FILES = ["./","open.html","style.css","ledger.js","store.js","charts.js","app.js","fonts/figtree.woff2","manifest.webmanifest","icon-180.png","icon-512.png"]
 
 self.addEventListener('install', e => e.waitUntil((async () => {
   const c = await caches.open(SHELL)
@@ -18,6 +18,7 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || !e.request.url.startsWith(self.registration.scope)) return
   e.respondWith((async () => {
     const c = await caches.open(SHELL)
-    return (await c.match(e.request.mode === 'navigate' ? './' : e.request)) || fetch(e.request)
+    const page = e.request.mode === 'navigate' && (new URL(e.request.url).pathname.endsWith('/open.html') ? 'open.html' : './')
+    return (await c.match(page || e.request)) || fetch(e.request)
   })())
 })
