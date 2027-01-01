@@ -1,5 +1,5 @@
 /* Keeps the app on the device so it opens at once and works offline. The journal itself is never here: it lives in the app's own storage. */
-const VERSION = '78bc7429a7', SHELL = 'vault-shell-' + VERSION, FILES = ["./","open.html","style.css","ledger.js","store.js","charts.js","app.js","fonts/figtree.woff2","manifest.webmanifest","icon-180.png","icon-512.png"]
+const VERSION = '0b884f8d0f', SHELL = 'vault-shell-' + VERSION, FILES = ["./","open.html","style.css","ledger.js","store.js","charts.js","app.js","fonts/figtree.woff2","manifest.webmanifest","icon-180.png","icon-512.png"]
 
 self.addEventListener('install', e => e.waitUntil((async () => {
   const c = await caches.open(SHELL)
